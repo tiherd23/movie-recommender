@@ -17,7 +17,10 @@ from scipy.stats import wilcoxon
 
 ROOT = Path(__file__).resolve().parents[1]
 FULL = 10_000
-CHOSEN = "Trộn, w(n)=120·n^-1"  # chọn trên tập phát triển (phần 1) theo chỉ số chính, trung bình hai loại người dùng
+# Mốc so sánh: công thức trộn 120/n, phương án được chọn trên tập phát triển (phần 1) ở vòng đầu. Sau khi có bản hai tầng
+# học thêm hồ sơ ngắn, web mặc định dùng hai tầng (tốt hơn trên tập phát triển ở mọi n >= 2); các phép so sánh
+# "CHOSEN − Hai tầng (học cả hồ sơ ngắn)" vì vậy đọc theo chiều ngược: số âm nghĩa là hai tầng tốt hơn.
+CHOSEN = "Trộn, w(n)=120·n^-1"
 PRIMARY = ["Hai tầng (học cả hồ sơ ngắn)", "Phổ biến nhất"]
 SECONDARY = ["Công thức trộn", "Hai tầng", "Trộn, w(n)=60·n^-0.8", "Trộn, w(n)=60·n^-1"]
 

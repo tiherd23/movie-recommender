@@ -29,13 +29,13 @@ def test_key_is_created_once(tmp_path):
 
 def test_register_validates_username_and_password(tmp_path):
     db = Database(tmp_path / "a.db")
-    for name, pw in [("ab", "12345"), ("abc", "    "), ("Phú Nguyễn", "12345"), ("<b>x</b>", "12345"),
-                     ("x" * 31, "12345"), ("vui😀", "12345")]:
+    for name, pw in [("ab", "123456"), ("abc", "    "), ("Phú Nguyễn", "123456"), ("<b>x</b>", "123456"),
+                     ("x" * 31, "123456"), ("vui😀", "123456")]:
         with pytest.raises(ValueError):
             db.register(name, pw)
-    uid = db.register("phu_nguyen.2", "12345")
+    uid = db.register("phu_nguyen.2", "123456")
     assert db.user(uid)[0] == "phu_nguyen.2" and db.user(999) is None
-    assert db.register("Phú", "12345")  # chữ tiếng Việt có dấu vẫn được
+    assert db.register("Phú", "123456")  # chữ tiếng Việt có dấu vẫn được
 
 
 def test_diversity_saved_and_old_db_migrated(tmp_path):
@@ -51,3 +51,30 @@ def test_diversity_saved_and_old_db_migrated(tmp_path):
     assert db.get_diversity(1) == ""  # tài khoản cũ còn nguyên, chưa chọn mức nào
     db.set_diversity(1, "Mạnh")
     assert Database(old).get_diversity(1) == "Mạnh"
+
+
+def test_login_lockout_rehash_and_logout_revokes(tmp_path):
+    """Sai mật khẩu 5 lần thì khóa 60 giây; tài khoản cũ (100.000 vòng) được băm lại; đăng xuất làm mã phiên cũ hết hiệu lực."""
+    import pytest
+
+    from movierec.db import ITERATIONS, OLD_ITERATIONS, Database, LoginLocked, _hash
+
+    db = Database(tmp_path / "a.db")
+    uid = db.register("phu", "matkhau1")
+    for _ in range(5):
+        assert db.login("phu", "sai", now=1000) is None
+    with pytest.raises(LoginLocked):
+        db.login("phu", "matkhau1", now=1010)
+    assert db.login("phu", "matkhau1", now=1061) == uid
+    salt = b"s" * 16  # giả lập tài khoản tạo trước đây
+    with db.conn:
+        db.conn.execute("UPDATE users SET salt=?, pw_hash=?, iterations=? WHERE id=?",
+                        (salt, _hash("matkhau1", salt, OLD_ITERATIONS), OLD_ITERATIONS, uid))
+    assert db.login("phu", "matkhau1") == uid
+    assert db.conn.execute("SELECT iterations FROM users WHERE id=?", (uid,)).fetchone()[0] == ITERATIONS
+    secret = db.user(uid)[1]
+    tok = sess.make_token(KEY, uid, secret, now=1000)
+    pw_of = lambda i: (db.user(i) or (None, None))[1]  # noqa: E731
+    assert sess.read_token(KEY, tok, pw_of, now=1001) == (True, uid)
+    db.revoke_sessions(uid)
+    assert sess.read_token(KEY, tok, pw_of, now=1001)[0] is False

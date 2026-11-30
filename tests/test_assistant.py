@@ -237,3 +237,17 @@ def test_intro_says_or_for_several_genres():
     bot = Assistant(FakeService(), FakeSemantic(), None)
     text = bot.intro(3, "recommend", base(action="recommend", genres=["Action", "Horror"]))
     assert "Hành động hoặc Kinh dị" in text
+
+
+def test_reconcile_ignores_false_more_and_prefers_rule_recommend():
+    """LLM đánh dấu nhầm "còn phim khác" cho câu "phim giống X" (lỗi kiểm thử vòng 6): luật không thấy thì bỏ;
+    câu chỉ nêu thể loại mà LLM coi là mô tả thì gợi ý theo sở thích + lọc thể loại."""
+    svc = FakeService()
+    bot, state = Assistant(svc, FakeSemantic(), make_llm(base(action="recommend", genres=["Comedy"])), k=3), {}
+    bot.reply("phim hài", {}, state)
+    bot.llm = make_llm(base(action="describe", description="phim giống Ghost Hall", more=True))
+    out = bot.reply("phim giống Ghost Hall", {}, state)
+    assert out["intent"]["action"] == "similar" and not out["intent"]["more"]
+    bot.llm = make_llm(base(action="describe", description="phim kinh dị", genres=["Horror"]))
+    out = bot.reply("gợi ý phim kinh dị", {}, {})
+    assert out["intent"]["action"] == "recommend" and out["intent"]["genres"] == ["Horror"]

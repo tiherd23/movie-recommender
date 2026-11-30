@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from movierec.db import Database, _hash  # noqa: E402
+from movierec.db import ITERATIONS, Database, _hash  # noqa: E402
 
 
 def main() -> None:
@@ -30,7 +30,8 @@ def main() -> None:
     if row:
         salt = secrets.token_bytes(16)
         with db.conn:
-            db.conn.execute("UPDATE users SET salt = ?, pw_hash = ? WHERE id = ?", (salt, _hash(pw, salt), row[0]))
+            db.conn.execute("UPDATE users SET salt = ?, pw_hash = ?, iterations = ? WHERE id = ?",
+                            (salt, _hash(pw, salt), ITERATIONS, row[0]))
         print(f"Đã đặt lại mật khẩu cho '{name}'.")
     else:
         db.register(name, pw)

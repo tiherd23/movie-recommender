@@ -289,10 +289,10 @@ class RecommenderService:
         diversity (0..1): mức đa dạng thể loại. > 0 thì xếp hạng lại 50 phim điểm cao nhất bằng MMR với
         lam = 1 - diversity (xem movierec.beyond); 0 giữ nguyên thứ tự của mô hình.
 
-        mode="blend" (mặc định của web): công thức trộn với trọng số độ phổ biến POP_C * n^-POP_P. Thí nghiệm người dùng
-        mới cho thấy đây là cách tốt nhất với hồ sơ ngắn (scripts/cold_start.py, results/cold_start_tests.csv).
-        mode="two_stage": kiến trúc hai tầng (chế độ thử nghiệm trên web, cần ít nhất 1 phim thích), giải thích
-        bằng SHAP. Công thức trộn được giải thích bằng cách tách đúng đóng góp của từng thành phần.
+        mode="blend": công thức trộn với trọng số độ phổ biến POP_C * n^-POP_P (kiểu "Cân bằng"/"Phổ biến" trên web,
+        và kiểu mặc định khi người dùng mới thích đúng 1 phim, mức mà thí nghiệm người dùng mới cho thấy trộn tốt hơn).
+        mode="two_stage": kiến trúc hai tầng, kiểu mặc định "Sát gu nhất" của web (cần ít nhất 1 phim thích), giải thích
+        bằng SHAP (scripts/cold_start.py, results/cold_start_tests.csv). Công thức trộn được giải thích bằng cách tách đúng đóng góp của từng thành phần.
         pop_c: thay hệ số c của trọng số độ phổ biến c·n^-POP_P cho riêng lượt này (None: dùng POP_C = 120).
         """
         self._local.pop_c = pop_c
@@ -384,7 +384,7 @@ class RecommenderService:
 
     def _reason_kinds(self, top, why, method, liked, genres, als_score, knn_part) -> list[str]:
         """Loại lý do của từng phim, lấy từ thành phần đóng góp nhiều nhất vào điểm:
-        - hai tầng: nhóm đặc trưng có giá trị SHAP dương lớn nhất (đúng với ô "Vì sao?");
+        - hai tầng: nhóm đặc trưng gắn với gu người dùng có giá trị SHAP dương lớn nhất trong ô "Vì sao?";
         - công thức trộn: thành phần có điểm z có trọng số lớn nhất.
         Trả về 'als', 'knn', 'content', 'genre' hoặc 'pop'."""
         group_kind = {"als": "als", "knn": "knn", "content": "content", "genre": "genre", "item_genre": "genre"}
@@ -394,8 +394,10 @@ class RecommenderService:
             label_kind = {FEATURE_GROUPS[g]: k for g, k in group_kind.items()}
             out = []
             for factors in why:
-                pos = [lab for lab, v in (factors or []) if v > 0]
-                out.append(label_kind.get(pos[0], "pop") if pos else "pop")
+                # nhóm dương lớn nhất có câu lý do riêng; năm phát hành, điểm trung bình... không nói gì về gu của
+                # người dùng nên bỏ qua để lấy nhóm kế tiếp, không có thì dùng câu độ phổ biến
+                pos = [label_kind[lab] for lab, v in (factors or []) if v > 0 and lab in label_kind]
+                out.append(pos[0] if pos else "pop")
             return out
         if not liked:
             return ["content" if genres else "pop"] * len(top)
@@ -488,7 +490,7 @@ class RecommenderService:
                 self._gvec = genre_vectors(self.movies["genres"].reset_index(drop=True))
             top = mmr_rerank(score, self._gvec, 1.0 - diversity, k) if np.isfinite(score).any() else []
         else:
-            top = np.argsort(-score)[:k]
+            top = np.argsort(-score, kind="stable")[:k]
         return [int(j) for j in top if np.isfinite(score[j])]
 
     def _genre_quota(self, top: list[int], score: np.ndarray, genres: list[str], ratings: dict[int, int],
@@ -509,7 +511,7 @@ class RecommenderService:
             s = (self._blend_score(liked, genres, als_score, knn_part) if source is None else source).astype(np.float64)
             s[~match] = -np.inf
             s[list(taken | set(extras))] = -np.inf
-            extras += [int(j) for j in np.argsort(-s)[: need - len(have) - len(extras)] if np.isfinite(s[j])]
+            extras += [int(j) for j in np.argsort(-s, kind="stable")[: need - len(have) - len(extras)] if np.isfinite(s[j])]
         picked, others = have + extras, [j for j in top if not match[j]]
         others = others[: k - len(picked)]
         merged: list[int] = []
@@ -522,7 +524,7 @@ class RecommenderService:
         Chỉ dùng ItemKNN thì phim quá nổi tiếng hay lọt vào vì ai cũng xem."""
         score = _z(self.sim[item].toarray().ravel()) + _z(self.item_vecs @ self.item_vecs[item])
         score[item] = -np.inf
-        return [self._movie(int(j)) for j in np.argsort(-score)[:k]]
+        return [self._movie(int(j)) for j in np.argsort(-score, kind="stable")[:k]]
 
     def search(self, query: str, limit: int = 20) -> list[dict]:
         """Tìm theo tên, không phân biệt hoa thường, dấu câu, mạo từ đặt cuối ("Matrix, The"): mỗi từ trong câu tìm
@@ -555,7 +557,7 @@ class RecommenderService:
         return hits, len(hits)
 
     def popular(self, k: int = 24) -> list[dict]:
-        top = np.argsort(-self.pop)[:k]
+        top = np.argsort(-self.pop, kind="stable")[:k]
         return [self._movie(int(j)) for j in top]
 
 

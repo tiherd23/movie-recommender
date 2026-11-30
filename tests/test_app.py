@@ -84,7 +84,7 @@ def test_database_accounts_and_ratings(tmp_path):
     db.set_style(uid, "Sát gu nhất")
     assert db.get_style(uid) == "Sát gu nhất"  # kiểu gợi ý lưu theo tài khoản, còn sau khi tải lại trang
     with pytest.raises(ValueError):
-        db.register("phu", "khac1")  # trùng tên
+        db.register("phu", "khac12")  # trùng tên
     db.rate(uid, 3, 5); db.rate(uid, 3, 2); db.rate(uid, 7, 4)
     assert db.ratings(uid) == {7: 4, 3: 2} or db.ratings(uid) == {3: 2, 7: 4}
     db.rate(uid, 3, None)
@@ -123,7 +123,7 @@ def test_web_register_rate_and_recommend(service, tmp_path, monkeypatch):
     assert not at.exception and at.title[0].value.endswith("MovieRec")
 
     at.text_input(key="reg_user").set_value("tester")
-    at.text_input(key="reg_pw").set_value("12345")
+    at.text_input(key="reg_pw").set_value("123456")
     at.button(key="reg_btn").click().run()
     assert not at.exception and at.title[0].value == "Gợi ý cho bạn"
     assert [t.label for t in at.tabs] == ["⭐ Phim dành cho bạn", "🎞️ Chấm thêm phim"]  # người mới: có tab chấm phim
@@ -143,6 +143,15 @@ def test_web_register_rate_and_recommend(service, tmp_path, monkeypatch):
     # sau lần chấm: có câu tóm tắt thay đổi của danh sách gợi ý và dòng mô hình đang dùng
     assert any("Sau lần chấm vừa rồi" in i.value for i in at.info)
     assert any(e.label.startswith("🧠 Mô hình:") for e in at.expander)
+    # mới thích đúng 1 phim: kiểu mặc định tạm dùng công thức trộn 120/n, có dòng giải thích
+    assert any("Bạn mới thích 1 phim" in c.value for c in at.caption)
+    assert any(e.label.startswith("🧠 Mô hình: Công thức trộn") for e in at.expander)
+    # chấm ở tab khác (ghi thẳng vào CSDL): lần chạy sau ngôi sao hiện số sao mới, không giữ số sao cũ
+    db.rate(1, int(first), 3)
+    at.run()
+    assert [f.value for f in at.feedback if f.key == f"onb_{first}"] == [2]
+    db.rate(1, int(first), 5)
+    at.run()
 
     at.session_state["start_page"] = "phim-cua-toi"
     at.run()
@@ -156,7 +165,7 @@ def test_web_register_rate_and_recommend(service, tmp_path, monkeypatch):
     monkeypatch.setenv("MOVIEREC_SEMANTIC", str(tmp_path / "khong_ton_tai.npz"))
     at2 = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app" / "streamlit_app.py"), default_timeout=30).run()
     at2.text_input(key="login_user").set_value("tester")
-    at2.text_input(key="login_pw").set_value("12345")
+    at2.text_input(key="login_pw").set_value("123456")
     at2.button(key="login_btn").click().run()
     at2.session_state["start_page"] = "tim-theo-mo-ta"
     at2.run()
@@ -165,7 +174,7 @@ def test_web_register_rate_and_recommend(service, tmp_path, monkeypatch):
 
 def test_watchlist_and_admin_queries(tmp_path):
     db = Database(tmp_path / "x.db")
-    a, b = db.register("alice", "1234"), db.register("bob", "1234")
+    a, b = db.register("alice", "123456"), db.register("bob", "123456")
     assert db.toggle_watch(a, 7) and db.toggle_watch(a, 3) and db.watchlist(a) == [3, 7]
     assert not db.toggle_watch(a, 7) and db.watchlist(a) == [3]  # bấm lần hai: bỏ khỏi danh sách
     db.rate(a, 1, 5); db.rate(b, 1, 3); db.rate(b, 2, 4)
@@ -207,7 +216,7 @@ def test_guest_can_browse_but_not_rate(service, tmp_path, monkeypatch):
 def test_admin_page_only_for_admin(service, tmp_path, monkeypatch):
     at = _open_app(service, tmp_path, monkeypatch)
     at.text_input(key="reg_user").set_value("tester")
-    at.text_input(key="reg_pw").set_value("12345")
+    at.text_input(key="reg_pw").set_value("123456")
     at.button(key="reg_btn").click().run()
     at.session_state["start_page"] = "quan-tri"  # người dùng thường: chỉ thấy lời giải thích, không có số liệu
     at.run()
@@ -215,12 +224,12 @@ def test_admin_page_only_for_admin(service, tmp_path, monkeypatch):
     at.button(key="logout_btn").click().run()
     at.run()  # AppTest: chạy lại một lần để trang đăng nhập ổn định sau khi đổi bộ điều hướng
     at.text_input(key="reg_user").set_value("admin")  # tên quản trị không tự đăng ký được trên web
-    at.text_input(key="reg_pw").set_value("12345")
+    at.text_input(key="reg_pw").set_value("123456")
     at.button(key="reg_btn").click().run()
     assert "dành riêng" in at.error[0].value and Database(tmp_path / "web.db").stats()["users"] == 1
-    Database(tmp_path / "web.db").register("admin", "12345")  # như scripts/create_admin.py
+    Database(tmp_path / "web.db").register("admin", "123456")  # như scripts/create_admin.py
     at.text_input(key="login_user").set_value("admin")
-    at.text_input(key="login_pw").set_value("12345")
+    at.text_input(key="login_pw").set_value("123456")
     at.button(key="login_btn").click().run()
     at.session_state["start_page"] = "quan-tri"
     at.run()
@@ -335,10 +344,10 @@ def test_low_rating_does_not_pull_similar_films(service):
 def test_username_case_insensitive(tmp_path):
     """Tên đăng nhập không phân biệt chữ hoa, chữ thường: không tạo được tài khoản trùng, đăng nhập bằng chữ hoa được."""
     db = Database(tmp_path / "u.db")
-    uid = db.register("Tester_1", "12345")
+    uid = db.register("Tester_1", "123456")
     with pytest.raises(ValueError, match="đã tồn tại"):
-        db.register("TESTER_1", "12345")
-    assert db.login("tester_1", "12345") == uid and db.login("TESTER_1", "sai00") is None
+        db.register("TESTER_1", "123456")
+    assert db.login("tester_1", "123456") == uid and db.login("TESTER_1", "sai000") is None
 
 
 def test_dislike_rule_only_touches_nearest_neighbours():

@@ -356,8 +356,12 @@ class Assistant:
             return intent
         rule = rule_intent(message, self.svc.genres)
         out = dict(intent)
+        if out["more"] and not rule["more"]:
+            out["more"] = False  # LLM nhỏ hay hiểu nhầm "phim giống X" thành "còn phim nào khác": chỉ nhận khi luật cũng thấy
         if out["action"] == "chat" or (out["more"] and last):
             return out
+        if rule["action"] == "recommend" and out["action"] == "describe":
+            out.update(action="recommend", description="")  # câu chỉ nêu thể loại/năm: gợi ý theo sở thích + lọc
         if rule["action"] == "similar" and rule["similar_to"] and out["action"] != "similar":
             out.update(action="similar", similar_to=rule["similar_to"])
         for key in ("genres", "exclude_genres"):

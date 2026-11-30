@@ -65,7 +65,7 @@ src/movierec/
   extras.py      Thông tin hiển thị thêm (trailer, đạo diễn, diễn viên, thời lượng)
   assistant.py   Trợ lý hội thoại: LLM cục bộ (Ollama) hiểu câu, các mô hình gợi ý chọn phim
   service.py     Gói mô hình cho web; gợi ý cho người dùng mới bằng fold-in, kèm lý do
-  db.py          SQLite: tài khoản (mật khẩu băm PBKDF2) và đánh giá
+  db.py          SQLite: tài khoản (mật khẩu băm PBKDF2 600.000 vòng, khóa đăng nhập sau 5 lần sai) và đánh giá
   tmdb.py        Ghép phim MovieLens với TMDB theo tên + năm
 app/
   streamlit_app.py  Web: đăng ký/đăng nhập, chế độ khách, chấm sao, gợi ý kèm "Vì sao?", chi tiết phim có trailer,
@@ -87,16 +87,16 @@ results/         Bảng kết quả
 
 | Mô hình | Precision@10 | Recall@10 | NDCG@10 | HitRate@10 | Coverage | RMSE | vs Popularity |
 |---|---|---|---|---|---|---|---|
-| ContentBased | 0.0062 | 0.0154 | 0.0109 | 0.0549 | 0.5845 |  | -81.0% |
+| ContentBased | 0.0063 | 0.0157 | 0.0110 | 0.0559 | 0.5850 |  | -80.8% |
 | BiasBaseline | 0.0177 | 0.0191 | 0.0214 | 0.1294 | 0.0189 | 0.9237 | -62.7% |
 | SVD | 0.0213 | 0.0258 | 0.0266 | 0.1526 | 0.1711 | 0.8653 | -53.7% |
 | Popularity | 0.0438 | 0.0505 | 0.0574 | 0.2625 | 0.0391 |  | +0.0% |
 | ItemKNN | 0.0493 | 0.0790 | 0.0760 | 0.3256 | 0.1333 |  | +32.4% |
 | NeuMF | 0.0564 | 0.0885 | 0.0839 | 0.3550 | 0.4217 |  | +46.2% |
 | LightGCN | 0.0586 | 0.0878 | 0.0857 | 0.3567 | 0.3492 |  | +49.3% |
-| Hybrid | 0.0598 | 0.0955 | 0.0928 | 0.3677 | 0.1557 |  | +61.7% |
-| ImplicitALS | 0.0611 | 0.0986 | 0.0935 | 0.3802 | 0.2245 |  | +62.9% |
-| TwoStage | 0.0635 | 0.1067 | 0.0982 | 0.4005 | 0.2909 |  | +71.1% |
+| Hybrid | 0.0625 | 0.0979 | 0.0954 | 0.3797 | 0.1568 |  | +66.2% |
+| ImplicitALS | 0.0626 | 0.1002 | 0.0955 | 0.3851 | 0.2037 |  | +66.4% |
+| TwoStage | 0.0649 | 0.1088 | 0.1003 | 0.4099 | 0.2766 |  | +74.7% |
 | SASRec | 0.0999 | 0.2004 | 0.1779 | 0.5445 | 0.6603 |  | +209.9% |
 
 SASRec cao nhất nhưng phụ thuộc mạnh vào thứ tự chấm điểm: khi xáo trộn thứ tự lịch sử, NDCG@10 giảm từ 0.1769 xuống
@@ -109,8 +109,8 @@ Câu giới thiệu tiếng Việt viết sẵn cho 3.639/3.673 phim có mô t�
 
 Ngoài độ chính xác (`python scripts/beyond_accuracy.py` -> `results/beyond.csv`, `mmr.csv`, `pop_penalty.csv`):
 thiên lệch độ phổ biến rất rõ, TwoStage chỉ dành 0,8% vị trí gợi ý cho 2.558 phim đuôi dài (69% kho phim), Gini 0,935.
-Xếp hạng lại bằng MMR theo thể loại với lambda 0,8: NDCG@10 giảm 0,6%, độ đa dạng thể loại (ILD) tăng 6%; web có lựa chọn
-"Độ đa dạng thể loại" với mặc định là mức này. Phạt độ phổ biến (beta 0,3) tăng độ phủ từ 29,1% lên 33,0%, NDCG@10 giảm 2,4%.
+Xếp hạng lại bằng MMR theo thể loại với lambda 0,8: NDCG@10 không giảm (0,1009 so với 0,1003), độ đa dạng thể loại (ILD) tăng 6,5%; web có lựa chọn
+"Độ đa dạng thể loại" (mặc định "Không", vì thí nghiệm người dùng mới đo ở mức này). Phạt độ phổ biến (beta 0,3) tăng độ phủ từ 29,1% lên 33,0%, NDCG@10 giảm 2,4%.
 
 Giải thích bộ xếp hạng bằng SHAP (`python scripts/explain_ranker.py` -> `results/shap_groups.csv`): với 10 phim được gợi ý,
 Implicit ALS là lý do đẩy lên mạnh nhất ở 99,5% số phim (trung bình |SHAP| 0,465, gấp 4 lần ItemKNN); độ quan trọng theo gain
@@ -125,7 +125,8 @@ Tạo lại bảng này bằng `python scripts/summarize.py`.
 - [x] Lớp 1c: web Streamlit, tài khoản, SQLite, cold-start, giải thích gợi ý
 - [x] Lớp 2a: dữ liệu TMDB (poster, mô tả, từ khóa, diễn viên), phim tương tự theo nội dung
 - [x] Lớp 2b: kiến trúc hai tầng (truy hồi + LightGBM), NeuMF
-- [x] Lớp 2c: web dùng kiến trúc hai tầng cho người đã thích từ 5 phim, công thức trộn cho người mới
+- [x] Lớp 2c: thí nghiệm người dùng mới; web mặc định dùng kiến trúc hai tầng học cả hồ sơ ngắn ("Sát gu nhất"),
+  tự dùng công thức trộn 120/n khi mới thích đúng 1 phim
 - [x] Lớp 3a: tìm phim bằng câu tiếng Việt (nhúng văn bản đa ngôn ngữ)
 - [x] Lớp 3b: trợ lý hội thoại tiếng Việt (Ollama, qwen3:4b), SASRec và phép thử xáo trộn thứ tự
 - [x] Thí nghiệm bổ sung: SASRec huấn luyện trên chuỗi xáo trộn

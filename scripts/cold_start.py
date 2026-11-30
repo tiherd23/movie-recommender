@@ -10,8 +10,9 @@ Mô phỏng đúng tình huống trên web:
      4-5★ ở giai đoạn train + val; n lớn hơn chứa n nhỏ hơn (cùng một thứ tự ngẫu nhiên).
   4. Mỗi phương pháp xếp toàn bộ kho phim (bỏ các phim họ đã chấm ở train + val), lấy top 10, so với các phim họ
      chấm 4-5★ trong tập test (10% lượt chấm cuối theo thời gian): NDCG@10, Recall@10, khoảng tin cậy bootstrap 95%.
-Phương pháp: Phổ biến nhất; Implicit ALS (fold-in); Công thức trộn (web dùng khi < 5 phim thích); Hai tầng (web dùng
-khi ≥ 5 phim thích). Không dùng độ đa dạng, không chọn thể loại.
+Phương pháp: Phổ biến nhất; Implicit ALS (fold-in); các biến thể công thức trộn (web: kiểu "Cân bằng"/"Phổ biến", và
+kiểu mặc định khi mới thích đúng 1 phim); Hai tầng (web: kiểu mặc định "Sát gu nhất" từ 2 phim thích). Không dùng độ đa
+dạng, không chọn thể loại.
 Chạy: python scripts/cold_start.py [--users 1000]   (CPU, vài phút)   -> results/cold_start.csv
 """
 from __future__ import annotations

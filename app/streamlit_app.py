@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from movierec import session as sess  # noqa: E402
-from movierec.db import Database  # noqa: E402
+from movierec.db import Database, LoginLocked  # noqa: E402
 from movierec.ranker import FEATURE_GROUPS  # noqa: E402
 from movierec.service import DEFAULT_ARTIFACT, GENRE_SHARE, GENRE_VI, display_title, genre_vi, load_or_build  # noqa: E402
 
@@ -255,6 +255,8 @@ def sign_in(user_id: int | None, username: str) -> None:
 def login_again() -> None:
     """Đăng xuất (hoặc khách bấm Đăng nhập): xóa phiên và cookie, giữ thể loại khách đã chọn."""
     keep = {k: st.session_state[k] for k in ("genre_select",) if is_guest() and k in st.session_state}
+    if st.session_state.get("user_id") is not None:
+        db.revoke_sessions(st.session_state.user_id)  # mã phiên cũ (cả ở trình duyệt khác) không dùng lại được
     st.session_state.clear()
     st.session_state.update(logged_out=True, clear_cookie=True)
     if keep.get("genre_select"):
@@ -292,8 +294,9 @@ def rating_stars(item: int, prefix: str, ratings: dict[int, int]) -> None:
     if is_guest():
         st.caption("☆ Đăng nhập để chấm điểm")
         return
-    st.feedback("stars", key=key, default=ratings[item] - 1 if item in ratings else None,
-                on_change=_save_rating, args=(item, key), disabled=is_guest())
+    # Đồng bộ với CSDL trước khi vẽ: chấm ở tab/trình duyệt khác thì ngôi sao ở đây không còn hiện số sao cũ.
+    st.session_state[key] = ratings[item] - 1 if item in ratings else None
+    st.feedback("stars", key=key, on_change=_save_rating, args=(item, key), disabled=is_guest())
 
 
 GROUP_OF_LABEL = {label: group for group, label in FEATURE_GROUPS.items()}
@@ -310,6 +313,14 @@ WHY_LABEL = {
     "item_genre": "Thể loại của phim",
     "sources": "Số mô hình cùng đề cử",
     "user": "Thói quen chấm điểm của bạn",
+}
+
+# Chiều ▼ của các nhóm có tên mang nghĩa tích cực (tránh "▼ Người có gu giống bạn cũng thích" đọc như mâu thuẫn).
+WHY_LABEL_DOWN = {
+    "als": "Người có gu giống bạn ít thích hơn các phim khác",
+    "knn": "Ít được xem cùng phim bạn đã chấm hơn các phim khác",
+    "content": "Nội dung ít gần phim bạn thích hơn các phim khác",
+    "genre": "Thể loại ít hợp gu bạn hơn các phim khác",
 }
 
 
@@ -341,7 +352,7 @@ def why_box(factors: list[tuple[str, float]], src: dict[str, str] | None = None,
             continue
         share = p / 100
         group = GROUP_OF_LABEL.get(label)
-        label = WHY_LABEL.get(group) or re.sub(r"\s*\([^)]*\)$", "", label)
+        label = (v < 0 and WHY_LABEL_DOWN.get(group)) or WHY_LABEL.get(group) or re.sub(r"\s*\([^)]*\)$", "", label)
         if value.get(group):
             label += f" ({value[group]})"
         color = "#00e054" if v > 0 else "#ff5c5c"
@@ -512,9 +523,15 @@ def page_auth() -> None:
             user = st.text_input("Tên đăng nhập", key="login_user")
             pw = st.text_input("Mật khẩu", type="password", key="login_pw")
             if st.form_submit_button("Đăng nhập", key="login_btn", type="primary", width="stretch"):
-                uid = db.login(user, pw) if user.strip() and pw else None
+                locked = None
+                try:
+                    uid = db.login(user, pw) if user.strip() and pw else None
+                except LoginLocked as err:
+                    uid, locked = None, str(err)
                 if not user.strip() or not pw:
                     st.error("Bạn chưa nhập tên đăng nhập hoặc mật khẩu.")
+                elif locked:
+                    st.error(locked)
                 elif uid is None:
                     st.error("Sai tên đăng nhập hoặc mật khẩu.")
                 else:
@@ -587,14 +604,13 @@ def _track_changes(recs: list[dict], ratings: dict[int, int], ctx: tuple) -> str
                     changes[j] = old[j] - r
             n_new = sum(v == "new" for v in changes.values())
             n_up = len(changes) - n_new
+            parts = [p for p in (f"{n_new} phim mới vào danh sách" if n_new else "",
+                                 f"{n_up} phim lên hạng" if n_up else "") if p]
+            what = (" và ".join(parts) + " (nhãn trên poster)") if parts else "thứ tự gợi ý gần như giữ nguyên"
             if prev["method"] < MIN_RATINGS <= method:
-                summary = (f"🎉 Bạn đã thích {method} phim. Lần chấm vừa rồi đưa {n_new} phim mới vào danh sách, "
-                           f"{n_up} phim lên hạng (nhãn trên poster)")
-            elif changes:
-                summary = (f"Sau lần chấm vừa rồi: {n_new} phim mới vào danh sách, {n_up} phim lên hạng "
-                           "(nhãn trên poster)")
+                summary = f"🎉 Bạn đã thích {method} phim, đủ để gợi ý bám sát gu. Sau lần chấm vừa rồi: {what}"
             else:
-                summary = "Sau lần chấm vừa rồi: thứ tự gợi ý gần như giữ nguyên"
+                summary = f"Sau lần chấm vừa rồi: {what}"
         st.session_state.rec_track = {"ctx": ctx, "sig": sig, "items": items, "method": method,
                                       "changes": changes, "summary": summary}
     for m in recs:
@@ -623,7 +639,7 @@ def model_info(method: str, liked: int, style: str = DEFAULT_STYLE) -> None:
                   "đóng góp của từng yếu tố (giá trị SHAP).")
     elif liked:
         c = STYLES.get(style, STYLES[DEFAULT_STYLE])[1] or svc.pop_c
-        key, short = STYLE_KEY.get(style, STYLE_KEY[DEFAULT_STYLE]), "Công thức trộn ALS + ItemKNN + nội dung + phổ biến"
+        key, short = STYLE_KEY.get(style, STYLE_KEY[DEFAULT_STYLE]), f"Công thức trộn ALS + ItemKNN + nội dung + phổ biến {c:g}/n"
         detail = (f"Điểm của Implicit ALS, ItemKNN, nội dung và độ phổ biến được chuẩn hóa rồi cộng có trọng số. "
                   f"Trọng số độ phổ biến bằng {c:g}/n với n là số phim bạn đã thích (bạn thích {liked} phim nên trọng "
                   f"số là {c:g}/{liked} = {fmt(c / liked, 1)}): càng biết nhiều về bạn, gợi ý càng dựa vào "
@@ -652,9 +668,9 @@ def model_info(method: str, liked: int, style: str = DEFAULT_STYLE) -> None:
                        "hẳn khỏi dữ liệu huấn luyện rồi “đăng ký mới” với n phim thích lấy từ lịch sử của họ, và được đo trên "
                        "các phim họ thích về sau (10% lượt chấm cuối). Mô hình mặc định được chọn trên một phần riêng; bảng "
                        "là kết quả trên 4 phần còn lại (3.307 người). Trung bình trên các mức n, hai tầng và công thức trộn "
-                       "120/n ngang nhau (chênh 0,2%, không có ý nghĩa thống kê), cả hai hơn độ phổ biến khoảng 15%. Ở "
-                       "nhóm 4.539 người có từ 10 phim thích (n = 1–10), hai tầng hơn công thức trộn 120/n 4,7% (có ý "
-                       "nghĩa thống kê).")
+                       "120/n ngang nhau (chênh 0,2%, khoảng tin cậy 95% của chênh lệch trung bình chứa 0), cả hai hơn độ "
+                       "phổ biến khoảng 15%. Ở nhóm 4.539 người có từ 10 phim thích (n = 1–10), hai tầng hơn công thức "
+                       "trộn 120/n 4,7% (khoảng tin cậy không chứa 0). Riêng mức 1 phim, công thức trộn chính xác hơn.")
         res = get_results(RESULTS_PATH, _mtime(RESULTS_PATH))
         if res is None:
             return
@@ -729,6 +745,9 @@ def page_home(ratings: dict[int, int]) -> None:
                                                                          st.session_state.style or DEFAULT_STYLE)
                                           ) or DEFAULT_STYLE
         mode, pop_c = STYLES[style] if liked and not guest else ("blend", None)
+        auto_blend = mode == "two_stage" and liked == 1  # 1 phim thích: công thức trộn 120/n chính xác hơn (tập dev)
+        if auto_blend:
+            mode, pop_c = "blend", None
         ctx = (tuple(genres), level, style)  # đổi kiểu gợi ý thì không so với danh sách cũ; 0 → 1 phim thích vẫn so
         hold = st.session_state.get("rec_hold")
         if hold is not None and hold["ctx"] == ctx:
@@ -757,8 +776,12 @@ def page_home(ratings: dict[int, int]) -> None:
         n_genres = len({g for m in recs for g in m["genres"].split("|")})
         st.caption(f"{len(recs)} phim · {n_genres} thể loại khác nhau")
         if not guest:  # khách chưa có gợi ý riêng, không cần thông tin mô hình
-            model_info(method, liked, style)
-            if style != DEFAULT_STYLE and 0 < liked < 20:
+            model_info(method, liked, "Phổ biến" if auto_blend else style)
+            if auto_blend:
+                st.caption("Bạn mới thích 1 phim: với hồ sơ ngắn như vậy công thức trộn 120/n chính xác hơn hai tầng "
+                           "(thí nghiệm người dùng mới), nên danh sách tạm dùng công thức trộn. Thích thêm 1 phim nữa là "
+                           "chuyển sang “Sát gu nhất”.")
+            elif style != DEFAULT_STYLE and 0 < liked < 20:
                 st.caption("Hồ sơ còn ngắn nên kiểu gợi ý này đang nghiêng về phim nổi tiếng. Chọn “Sát gu nhất” ở mục "
                            "“Kiểu gợi ý” nếu muốn danh sách bám gu hơn.")
         if hold is not None:
